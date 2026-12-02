@@ -1,0 +1,168 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MatchDay Admin Panel</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #151c2c;
+      --accent: #00e676;
+      --danger: #ff5252;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); padding: 16px; max-width: 500px; margin: 0 auto; }
+    h1 { font-size: 20px; margin-bottom: 14px; color: var(--accent); }
+    .card { background: var(--card); border: 1px solid #243047; border-radius: 14px; padding: 16px; margin-bottom: 16px; }
+    label { display: block; font-size: 12px; color: var(--muted); margin-bottom: 5px; font-weight: 600; }
+    input, select {
+      width: 100%; background: #0f172a; border: 1px solid #334155; color: #fff;
+      padding: 10px 12px; border-radius: 8px; font-size: 14px; margin-bottom: 12px; outline: none;
+    }
+    .score-controls { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 12px; }
+    .team-box { background: #0f172a; padding: 12px; border-radius: 10px; text-align: center; border: 1px solid #2b3854; }
+    .big-score { font-size: 32px; font-weight: 800; margin: 8px 0; }
+    .btn-row { display: flex; gap: 8px; justify-content: center; }
+    button {
+      border: none; border-radius: 8px; font-weight: 700; cursor: pointer; padding: 10px 14px; font-size: 14px;
+    }
+    .btn-goal { background: var(--accent); color: #052e16; flex: 1; }
+    .btn-minus { background: #334155; color: #fff; width: 42px; }
+    .btn-save { background: #3b82f6; color: #fff; width: 100%; margin-top: 4px; }
+    .btn-danger { background: rgba(255, 82, 82, 0.15); color: var(--danger); border: 1px solid var(--danger); width: 100%; margin-top: 8px; }
+    .status-toast {
+      position: fixed; bottom: 16px; left: 50%; transform: translateX(-50%);
+      background: var(--accent); color: #052e16; padding: 10px 18px; border-radius: 20px;
+      font-weight: 700; font-size: 13px; display: none;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>⚡ MatchDay Director</h1>
+
+  <!-- Live Score & Match Editor -->
+  <div class="card">
+    <label>Competition / League Title</label>
+    <input type="text" id="title" placeholder="e.g. Premier League • Matchweek 14" />
+
+    <div class="score-controls">
+      <div class="team-box">
+        <input type="text" id="homeTeam" placeholder="Home Team" style="text-align:center; margin-bottom:4px;" />
+        <div class="big-score" id="homeScoreDisplay">0</div>
+        <div class="btn-row">
+          <button class="btn-minus" onclick="changeScore('home', -1)">-1</button>
+          <button class="btn-goal" onclick="changeScore('home', 1)">+ GOAL</button>
+        </div>
+      </div>
+
+      <div class="team-box">
+        <input type="text" id="awayTeam" placeholder="Away Team" style="text-align:center; margin-bottom:4px;" />
+        <div class="big-score" id="awayScoreDisplay">0</div>
+        <div class="btn-row">
+          <button class="btn-minus" onclick="changeScore('away', -1)">-1</button>
+          <button class="btn-goal" onclick="changeScore('away', 1)">+ GOAL</button>
+        </div>
+      </div>
+    </div>
+
+    <label>Live Match Status / Minute</label>
+    <input type="text" id="status" placeholder="e.g. LIVE • 72' or HALF TIME or FULL TIME" />
+
+    <button class="btn-save" onclick="saveMatchDetails()">Update Live Match</button>
+  </div>
+
+  <!-- Quick Status Presets -->
+  <div class="card">
+    <label>One-Tap Match Phase</label>
+    <div class="btn-row" style="flex-wrap: wrap;">
+      <button style="background:#1e293b; color:#fff; flex:1;" onclick="quickStatus('PRE-MATCH • KICKOFF SOON')">Pre-Match</button>
+      <button style="background:#1e293b; color:#fff; flex:1;" onclick="quickStatus('LIVE • 1ST HALF')">1st Half</button>
+      <button style="background:#1e293b; color:#fff; flex:1;" onclick="quickStatus('HALF TIME')">HT</button>
+      <button style="background:#1e293b; color:#fff; flex:1;" onclick="quickStatus('LIVE • 2ND HALF')">2nd Half</button>
+      <button style="background:#1e293b; color:#fff; flex:1;" onclick="quickStatus('FULL TIME')">FT</button>
+    </div>
+  </div>
+
+  <div class="toast status-toast" id="toast">Updated!</div>
+
+  <script>
+    // 1. REPLACE WITH YOUR SUPABASE KEYS & ADMIN PIN
+    const SUPABASE_URL = 'YOUR_SUPABASE_URL';
+    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+    const ADMIN_PIN = '2026';
+    const ROOM_ID = 'ucl-night';
+
+    // Simple PIN lock so fans can't edit the score
+    if (sessionStorage.getItem('md_admin') !== 'true') {
+      const pin = prompt('Enter Admin PIN:');
+      if (pin !== ADMIN_PIN) {
+        document.body.innerHTML = '<h2 style="color:#ff5252;text-align:center;margin-top:40px;">Access Denied</h2>';
+        throw new Error('Unauthorized');
+      }
+      sessionStorage.setItem('md_admin', 'true');
+    }
+
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+    let homeScore = 0;
+    let awayScore = 0;
+
+    async function loadMatch() {
+      const { data } = await db.from('match_rooms').select('*').eq('id', ROOM_ID).single();
+      if (!data) return;
+      document.getElementById('title').value = data.title;
+      document.getElementById('homeTeam').value = data.home_team;
+      document.getElementById('awayTeam').value = data.away_team;
+      document.getElementById('status').value = data.status;
+      homeScore = data.home_score;
+      awayScore = data.away_score;
+      renderScores();
+    }
+
+    function renderScores() {
+      document.getElementById('homeScoreDisplay').textContent = homeScore;
+      document.getElementById('awayScoreDisplay').textContent = awayScore;
+    }
+
+    async function changeScore(side, delta) {
+      if (side === 'home') homeScore = Math.max(0, homeScore + delta);
+      if (side === 'away') awayScore = Math.max(0, awayScore + delta);
+      renderScores();
+      await db.from('match_rooms').update({ home_score: homeScore, away_score: awayScore }).eq('id', ROOM_ID);
+      showToast('Score synced live!');
+    }
+
+    async function quickStatus(newStatus) {
+      document.getElementById('status').value = newStatus;
+      await db.from('match_rooms').update({ status: newStatus }).eq('id', ROOM_ID);
+      showToast('Status: ' + newStatus);
+    }
+
+    async function saveMatchDetails() {
+      const updates = {
+        title: document.getElementById('title').value.trim(),
+        home_team: document.getElementById('homeTeam').value.trim(),
+        away_team: document.getElementById('awayTeam').value.trim(),
+        status: document.getElementById('status').value.trim(),
+        home_score: homeScore,
+        away_score: awayScore
+      };
+      await db.from('match_rooms').update(updates).eq('id', ROOM_ID);
+      showToast('Match details updated!');
+    }
+
+    function showToast(msg) {
+      const t = document.getElementById('toast');
+      t.textContent = msg;
+      t.style.display = 'block';
+      setTimeout(() => t.style.display = 'none', 2000);
+    }
+
+    loadMatch();
+  </script>
+</body>
+</html>
