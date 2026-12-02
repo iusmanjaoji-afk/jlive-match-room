@@ -1,0 +1,251 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>MatchDay Live Room</title>
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <style>
+    :root {
+      --bg: #0b0f17;
+      --card: #151c2c;
+      --accent: #00e676;
+      --text: #f1f5f9;
+      --muted: #94a3b8;
+    }
+    * { box-sizing: border-box; margin: 0; padding: 0; font-family: system-ui, -apple-system, sans-serif; }
+    body { background: var(--bg); color: var(--text); display: flex; flex-direction: column; height: 100dvh; overflow: hidden; }
+
+    /* Scoreboard */
+    .scoreboard {
+      background: linear-gradient(135deg, #162238, #0f172a);
+      padding: 14px 16px;
+      border-bottom: 1px solid #243047;
+      text-align: center;
+    }
+    .league-tag { font-size: 11px; text-transform: uppercase; letter-spacing: 1px; color: var(--accent); font-weight: 700; }
+    .teams-row { display: flex; justify-content: space-between; align-items: center; margin: 10px 0 6px; }
+    .team { flex: 1; font-weight: 700; font-size: 16px; }
+    .score-box {
+      background: #090d16; padding: 6px 16px; border-radius: 10px;
+      font-size: 22px; font-weight: 800; letter-spacing: 2px; border: 1px solid #2b3854;
+    }
+    .match-status { font-size: 12px; color: #ff5252; font-weight: 700; }
+
+    /* Prediction Bar */
+    .predict-box {
+      background: var(--card); padding: 10px 14px; border-bottom: 1px solid #243047;
+    }
+    .predict-title { font-size: 12px; color: var(--muted); margin-bottom: 8px; display: flex; justify-content: space-between; }
+    .predict-btns { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 8px; }
+    .predict-btn {
+      background: #1e293b; color: var(--text); border: 1px solid #334155;
+      padding: 8px 4px; border-radius: 8px; font-size: 12px; font-weight: 600; cursor: pointer;
+    }
+    .predict-btn.active { border-color: var(--accent); background: rgba(0, 230, 118, 0.15); color: var(--accent); }
+
+    /* Chat Feed */
+    .chat-feed { flex: 1; overflow-y: auto; padding: 12px 14px; display: flex; flex-direction: column; gap: 8px; }
+    .msg { background: var(--card); padding: 8px 12px; border-radius: 12px; max-width: 85%; font-size: 14px; line-height: 1.35; }
+    .msg.mine { align-self: flex-end; background: #1d352a; border: 1px solid #265940; }
+    .msg-user { font-size: 11px; font-weight: 700; color: var(--accent); margin-bottom: 2px; }
+
+    /* Floating Reactions */
+    #reaction-layer { position: fixed; inset: 0; pointer-events: none; overflow: hidden; z-index: 50; }
+    .float-emoji {
+      position: absolute; bottom: 80px; font-size: 28px;
+      animation: floatUp 2.2s ease-out forwards;
+    }
+    @keyframes floatUp {
+      0% { transform: translateY(0) scale(0.8); opacity: 1; }
+      100% { transform: translateY(-65vh) scale(1.4); opacity: 0; }
+    }
+
+    /* Bottom Bar */
+    .reaction-bar {
+      display: flex; justify-content: space-around; padding: 6px 12px;
+      background: #101624; border-top: 1px solid #1e293b;
+    }
+    .react-btn { background: none; border: none; font-size: 22px; cursor: pointer; padding: 4px 10px; }
+    .input-bar {
+      display: flex; gap: 8px; padding: 10px 12px; background: #0f1522;
+    }
+    .input-bar input {
+      flex: 1; background: #1e293b; border: 1px solid #334155; color: #fff;
+      padding: 10px 14px; border-radius: 20px; outline: none; font-size: 14px;
+    }
+    .send-btn {
+      background: var(--accent); color: #052e16; border: none; font-weight: 800;
+      padding: 0 18px; border-radius: 20px; cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+
+  <div id="reaction-layer"></div>
+
+  <!-- Live Scoreboard -->
+  <div class="scoreboard">
+    <div class="league-tag" id="leagueTitle">Loading Match...</div>
+    <div class="teams-row">
+      <div class="team" id="homeTeam">Home</div>
+      <div class="score-box"><span id="homeScore">0</span> - <span id="awayScore">0</span></div>
+      <div class="team" id="awayTeam">Away</div>
+    </div>
+    <div class="match-status" id="matchStatus">● LIVE</div>
+  </div>
+
+  <!-- Quick Poll -->
+  <div class="predict-box">
+    <div class="predict-title">
+      <span>⚡ Who wins full-time?</span>
+      <span id="totalVotes">0 votes</span>
+    </div>
+    <div class="predict-btns">
+      <button class="predict-btn" id="btn-home" onclick="castVote('home')">Home (0%)</button>
+      <button class="predict-btn" id="btn-draw" onclick="castVote('draw')">Draw (0%)</button>
+      <button class="predict-btn" id="btn-away" onclick="castVote('away')">Away (0%)</button>
+    </div>
+  </div>
+
+  <!-- Live Chat -->
+  <div class="chat-feed" id="chatFeed"></div>
+
+  <!-- Live Emoji Reactions -->
+  <div class="reaction-bar">
+    <button class="react-btn" onclick="sendReaction('⚽')">⚽</button>
+    <button class="react-btn" onclick="sendReaction('🔥')">🔥</button>
+    <button class="react-btn" onclick="sendReaction('😱')">😱</button>
+    <button class="react-btn" onclick="sendReaction('😂')">😂</button>
+    <button class="react-btn" onclick="sendReaction('🟥')">🟥</button>
+  </div>
+
+  <!-- Message Input -->
+  <form class="input-bar" onsubmit="sendMessage(event)">
+    <input type="text" id="msgInput" placeholder="Drop your match reaction..." autocomplete="off" />
+    <button type="submit" class="send-btn">Send</button>
+  </form>
+
+  <script>
+    // 1. REPLACE WITH YOUR SUPABASE KEYS
+    const SUPABASE_URL = 'YOUR_SUPABASE_URL';
+    const SUPABASE_ANON_KEY = 'YOUR_SUPABASE_ANON_KEY';
+    const ROOM_ID = 'ucl-night';
+
+    const db = supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+
+    // Get or set fan username
+    let username = localStorage.getItem('md_username');
+    if (!username) {
+      username = prompt('Enter your Fan Name for the lobby:') || 'Fan_' + Math.floor(Math.random() * 999);
+      localStorage.setItem('md_username', username);
+    }
+
+    // Load Match Info
+    async function loadRoom() {
+      const { data } = await db.from('match_rooms').select('*').eq('id', ROOM_ID).single();
+      if (data) updateScoreboard(data);
+    }
+
+    function updateScoreboard(room) {
+      document.getElementById('leagueTitle').textContent = room.title;
+      document.getElementById('homeTeam').textContent = room.home_team;
+      document.getElementById('awayTeam').textContent = room.away_team;
+      document.getElementById('homeScore').textContent = room.home_score;
+      document.getElementById('awayScore').textContent = room.away_score;
+      document.getElementById('matchStatus').textContent = '● ' + room.status;
+    }
+
+    // Load Initial Messages
+    async function loadMessages() {
+      const { data } = await db
+        .from('match_messages')
+        .select('*')
+        .eq('room_id', ROOM_ID)
+        .order('created_at', { ascending: true })
+        .limit(50);
+      if (data) data.forEach(renderMessage);
+    }
+
+    function renderMessage(msg) {
+      const feed = document.getElementById('chatFeed');
+      const div = document.createElement('div');
+      div.className = 'msg' + (msg.username === username ? ' mine' : '');
+      div.innerHTML = `<div class="msg-user">${escapeHtml(msg.username)}</div><div>${escapeHtml(msg.message)}</div>`;
+      feed.appendChild(div);
+      feed.scrollTop = feed.scrollHeight;
+    }
+
+    async function sendMessage(e) {
+      e.preventDefault();
+      const input = document.getElementById('msgInput');
+      const text = input.value.trim();
+      if (!text) return;
+      input.value = '';
+      await db.from('match_messages').insert({ room_id: ROOM_ID, username, message: text });
+    }
+
+    // Predictions Poll
+    async function loadVotes() {
+      const { data } = await db.from('match_predictions').select('pick').eq('room_id', ROOM_ID);
+      if (!data) return;
+      const total = data.length;
+      const counts = { home: 0, draw: 0, away: 0 };
+      data.forEach(v => { if (counts[v.pick] !== undefined) counts[v.pick]++; });
+
+      document.getElementById('totalVotes').textContent = `${total} votes`;
+      ['home', 'draw', 'away'].forEach(side => {
+        const pct = total ? Math.round((counts[side] / total) * 100) : 0;
+        const label = side === 'home' ? 'Home' : side === 'draw' ? 'Draw' : 'Away';
+        document.getElementById(`btn-${side}`).textContent = `${label} (${pct}%)`;
+      });
+    }
+
+    async function castVote(pick) {
+      if (localStorage.getItem('voted_' + ROOM_ID)) return alert('You already locked in your prediction!');
+      localStorage.setItem('voted_' + ROOM_ID, pick);
+      document.getElementById(`btn-${pick}`).classList.add('active');
+      await db.from('match_predictions').insert({ room_id: ROOM_ID, username, pick });
+    }
+
+    // Floating Emoji Animation
+    function spawnEmoji(emoji) {
+      const el = document.createElement('div');
+      el.className = 'float-emoji';
+      el.textContent = emoji;
+      el.style.left = Math.floor(Math.random() * 80 + 10) + '%';
+      document.getElementById('reaction-layer').appendChild(el);
+      setTimeout(() => el.remove(), 2200);
+    }
+
+    // Realtime Subscriptions (Chat, Score, Poll & Live Emoji Broadcasts)
+    const roomChannel = db.channel('room-' + ROOM_ID, {
+      config: { broadcast: { self: true } }
+    });
+
+    roomChannel
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'match_messages', filter: `room_id=eq.${ROOM_ID}` },
+        payload => renderMessage(payload.new))
+      .on('postgres_changes', { event: 'UPDATE', schema: 'public', table: 'match_rooms', filter: `id=eq.${ROOM_ID}` },
+        payload => updateScoreboard(payload.new))
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'match_predictions', filter: `room_id=eq.${ROOM_ID}` },
+        () => loadVotes())
+      .on('broadcast', { event: 'reaction' },
+        payload => spawnEmoji(payload.payload.emoji))
+      .subscribe();
+
+    function sendReaction(emoji) {
+      roomChannel.send({ type: 'broadcast', event: 'reaction', payload: { emoji } });
+    }
+
+    function escapeHtml(str) {
+      return str.replace(/[&<>"']/g, m => ({ '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;' }[m]));
+    }
+
+    // Boot App
+    loadRoom();
+    loadMessages();
+    loadVotes();
+  </script>
+</body>
+</html>
